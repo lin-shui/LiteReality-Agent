@@ -109,12 +109,12 @@ def review_merge(shell, members, scene_dir, model='sonnet'):
               '{"action":"merge"|"separate","confidence":0.0,"why":"visual evidence"}.\n'
               + json.dumps({'objects': context, 'reference_images': refs}))
     try:
-        done = subprocess.run(['claude', '-p', prompt, '--output-format', 'text', '--model', model,
-                               '--allowed-tools', 'Read'], capture_output=True, text=True, timeout=180)
-        text = done.stdout.strip()
-        decision = json.loads(text[text.find('{'):text.rfind('}')+1])
+        from litereality_agent.agent import oneshot
+
+        text = oneshot.ask(prompt, role="layout", timeout=180).text.strip()
+        decision = json.loads(text[text.find('{'):text.rfind('}') + 1])
         confidence = float(decision.get('confidence', 0))
-        if (done.returncode or decision.get('action') != 'merge'
+        if (decision.get('action') != 'merge'
                 or not math.isfinite(confidence) or not 0.8 <= confidence <= 1):
             decision['action'] = 'separate'
         return decision

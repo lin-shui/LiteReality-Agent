@@ -288,13 +288,12 @@ async def refine_one(name: str, room: Path, refroot: Path, scan: Path, blender: 
     # Without it the model cannot see its own build, and the whole prompt (N render rounds) is
     # meaningless. Fail loudly rather than run a paid session that was silently lobotomised.
     harness = providers.resolve("refine", provider)
-    if "inproc_tools" not in harness.supports and harness.name != "codex":
-        raise RuntimeError(
-            f"object refinement needs an in-process tool host; the {harness.name} harness has none. "
-            f"Its `render_object` tool is per-session, not a registry tool, so it cannot be bridged "
-            f"over stdio MCP yet. Set LR_REFINE_PROVIDER=claude (other roles can stay on "
-            f"{harness.name}), or skip the refine pass."
-        )
+    inproc = "inproc_tools" in harness.supports and harness.name != "codex"
+    over_stdio = harness.name == "codex"
+    # Anything else (currently `dsh`) has no MCP, but it does have a shell: `render_object` is
+    # exposed as a command instead, and the prompt tells the session to run it. Same renderer,
+    # same montage, one process further away than stdio MCP.
+    over_cli = not inproc and not over_stdio
     obj_dir = room / "Objects" / "Procedural" / name
     if not (obj_dir / "object.py").is_file():
         return name, {"error": "no object.py"}
@@ -319,7 +318,7 @@ async def refine_one(name: str, room: Path, refroot: Path, scan: Path, blender: 
     # generic category label from the object name (e.g. Wall1_Door_0->door, Sofa0->sofa, Storage2->storage)
     base = re.sub(r"^Wall\d+_", "", name)
     cat = (re.sub(r"_?\d+$", "", base) or "object").lower()
-    server, allowed = build_server(obj_dir, targets, blender, name, counter) if harness.name != "codex" else (None, [])
+    server, allowed = build_server(obj_dir, targets, blender, name, counter) if inproc else (None, [])
 
     # BEFORE snapshot: render the untouched build + stash its object.py, so the effect of this
     # refinement session is auditable afterwards (visual before/after + a code diff).
@@ -331,6 +330,18 @@ async def refine_one(name: str, room: Path, refroot: Path, scan: Path, blender: 
     artic = _ARTIC_CLAUSE.format(cat=cat) if _is_articulated(obj_dir) else ""
     prompt = PROMPT.format(name=name, cat=cat, artic=artic, rounds=ROUNDS,
                            targets="\n".join(f"  - {os.path.abspath(p)}" for p in targets))
+    if over_cli:
+        cli = (
+            f"{sys.executable} -m litereality_agent.pipeline.realism_authoring.author.render_object_cli "
+            f"--obj-dir {os.path.realpath(obj_dir)} --blender {blender} --tag {name} "
+            f"--targets {json.dumps([str(p.resolve()) for p in targets])} "
+            f"--results {RESULTS.resolve()}"
+        )
+        prompt = prompt.replace(
+            "Use the `render_object` tool:",
+            f"This harness has no tool for it — run this command with your shell instead\n"
+            f"(`{cli}`); it prints JSON whose `montage` is the image to read. Then use that montage:",
+        )
     dirs = sorted({str(REPO_ROOT), str(os.path.realpath(obj_dir)),
                    str(RESULTS.resolve())} | {str(os.path.realpath(p.parent)) for p in targets})
     spec = providers.SessionSpec(

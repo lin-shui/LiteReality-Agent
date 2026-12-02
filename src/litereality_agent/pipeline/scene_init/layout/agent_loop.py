@@ -17,7 +17,6 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -86,16 +85,16 @@ def run_agent(shell: dict[str, Any], session: Path, *, references: Path | None =
 
     interpreter = python or "python3"
     brief = BRIEF.format(session=session, py=interpreter)
+    from litereality_agent.agent import oneshot
+
     try:
-        done = subprocess.run(
-            ["claude", "-p", brief, "--output-format", "text", "--model", model,
-             "--allowed-tools", "Read", "Bash", "Glob"],
-            capture_output=True, text=True, timeout=TIMEOUT, cwd=str(session.parent))
-    except subprocess.TimeoutExpired:
-        return shell, "agent timed out"
+        reply = oneshot.ask(brief, role="layout", timeout=TIMEOUT, cwd=session.parent,
+                            max_turns=10, step_budget=16).text
+    except Exception as exc:  # noqa: BLE001
+        return shell, f"agent unavailable: {type(exc).__name__}: {exc}"
     from .shell import load_shell
     final = load_shell(session / "state.json")
-    return final, (done.stdout or "")[-4000:]
+    return final, (reply or "")[-4000:]
 
 
 def solve_v14(shell: dict[str, Any], *, session_root: Path | None = None,

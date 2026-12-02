@@ -3,7 +3,6 @@
 import copy
 import importlib
 import json
-import subprocess
 
 import numpy as np
 import pytest
@@ -148,18 +147,24 @@ def test_bad_merge_can_split_back_to_measured_members(tmp_path):
                                                 (float("nan"), "separate"), (2, "separate")])
 def test_merge_review_demands_confident_visual_approval(agent_room, tmp_path, monkeypatch,
                                                       confidence, expected):
-    def run(command, **kwargs):
-        assert "Read ALL listed scan images" in command[2]
-        assert str(tmp_path / "references/Storage0/rank0.jpg") in command[2]
-        return subprocess.CompletedProcess(command, 0, json.dumps({
-            "action": "merge", "confidence": confidence, "why": "test evidence"}), "")
+    from litereality_agent.agent import oneshot as oneshot_module
 
-    monkeypatch.setattr(subprocess, "run", run)
+    def fake_ask(prompt, **kwargs):
+        assert "Read ALL listed scan images" in prompt
+        assert str(tmp_path / "references/Storage0/rank0.jpg") in prompt
+        return oneshot_module.Answer(
+            text=json.dumps({"action": "merge", "confidence": confidence, "why": "test evidence"}),
+            harness="stub",
+        )
+
+    monkeypatch.setattr(oneshot_module, "ask", fake_ask)
     assert evidence.review_merge(agent_room, ["Storage0"], tmp_path)["action"] == expected
 
 
 def test_merge_review_missing_photos_is_separate(tmp_path, monkeypatch):
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("no photos"))
+    from litereality_agent.agent import oneshot as oneshot_module
+
+    monkeypatch.setattr(oneshot_module, "ask", lambda *a, **kw: pytest.fail("no photos"))
     assert evidence.review_merge(room(tmp_path), ["Storage0"], tmp_path)["action"] == "separate"
 
 

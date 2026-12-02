@@ -315,7 +315,7 @@ def main():
     ap.add_argument("--max-turns", type=int, default=160)
     ap.add_argument("--extra", default="", help="mandatory user-directed fixes prepended to the prompt")
     ap.add_argument("--extra-file", default="", help="read the --extra text from a file")
-    ap.add_argument("--provider", default=None, choices=["claude", "codex"],
+    ap.add_argument("--provider", default=None, choices=["claude", "codex", "dsh"],
                     help="agent harness (default: $LR_QUALITY_PROVIDER, else $LR_AGENT_PROVIDER)")
     a = stage_args.bind(ap.parse_args(), need=("room", "surface_ref", "scan", "refroot"))
     extra = a.extra

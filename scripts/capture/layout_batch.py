@@ -15,7 +15,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import time
 import traceback
@@ -116,7 +115,9 @@ class Audit:
             return result
 
         original_propose = agent.propose
-        original_run = subprocess.run
+        from litereality_agent.agent import oneshot as oneshot_module
+
+        original_ask = oneshot_module.ask  # captured before the patch below replaces it
 
         def propose(shell, violation, batch_dir, *args, **kwargs):
             # Never ask for photographic judgement when this object has no photograph.
@@ -126,35 +127,33 @@ class Audit:
             self.calls += 1
             prefix = self.root / f"agent_{self.calls:03d}"
 
-            def invoke(command, **options):
-                prefix.with_suffix(".prompt.txt").write_text(command[2], encoding="utf-8")
-                command = list(command)
-                command[command.index("--output-format") + 1] = "stream-json"
-                command.append("--verbose")
+            def observed(prompt, **options):
+                """Record the prompt, the streamed events and the reply of one agent session.
+
+                The prompt/events/stderr trio used to come from intercepting `claude`'s
+                `stream-json`; the session itself now goes through the agent-provider seam, so the
+                same files are written from the normalised event stream and no longer depend on
+                which harness ran.
+                """
+                prefix.with_suffix(".prompt.txt").write_text(prompt, encoding="utf-8")
                 self.event("agent_start", object=violation.object, prompt=str(prefix))
+                events: list[str] = []
                 try:
                     with self.phase("agent"):
-                        done = original_run(command, **options)
-                except subprocess.TimeoutExpired:
+                        answer = original_ask(prompt, sink=lambda event: events.append(
+                            json.dumps(event, default=encode)), **options)
+                except Exception as exc:  # noqa: BLE001
                     self.event("agent_timeout", object=violation.object)
+                    prefix.with_suffix(".events.jsonl").write_text(
+                        "".join(line + "\n" for line in events), encoding="utf-8")
+                    prefix.with_suffix(".stderr.txt").write_text(str(exc), encoding="utf-8")
                     raise
-                prefix.with_suffix(".events.jsonl").write_text(done.stdout or "", encoding="utf-8")
-                prefix.with_suffix(".stderr.txt").write_text(done.stderr or "", encoding="utf-8")
-                answer = None
-                for line in (done.stdout or "").splitlines():
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if event.get("type") == "result":
-                        if event.get("is_error"):
-                            raise RuntimeError(f"Layout agent failed: {event.get('result', event)}")
-                        answer = event.get("result", "")
-                if done.returncode or answer is None:
-                    raise RuntimeError(f"Layout agent failed; inspect {prefix}.stderr.txt")
-                return subprocess.CompletedProcess(command, done.returncode, answer, done.stderr)
+                prefix.with_suffix(".events.jsonl").write_text(
+                    "".join(line + "\n" for line in events), encoding="utf-8")
+                prefix.with_suffix(".stderr.txt").write_text("", encoding="utf-8")
+                return answer
 
-            with patch.object(agent.subprocess, "run", invoke):
+            with patch.object(oneshot_module, "ask", observed):
                 result = original_propose(shell, violation, batch_dir, *args, **kwargs)
             self.event("agent_proposal", proposal=result)
             return result

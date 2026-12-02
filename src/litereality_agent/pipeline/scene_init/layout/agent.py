@@ -22,7 +22,6 @@ from __future__ import annotations
 import copy
 import json
 import math
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -155,14 +154,12 @@ def propose(shell: dict[str, Any], violation, batch_dir: Path,
         return None
     prompt = PROMPT.format(context=json.dumps(context, indent=2), scale=MAX_SCALE,
                            shift=MAX_SHIFT, suspicion=suspicion or "moving it a long way")
+    from litereality_agent.agent import oneshot
+
     try:
-        done = subprocess.run(
-            ["claude", "-p", prompt, "--output-format", "text", "--model", model,
-             "--allowed-tools", "Read"],
-            capture_output=True, text=True, timeout=TIMEOUT)
-    except (subprocess.TimeoutExpired, OSError):
-        return {"action": "none", "why": "agent timed out"}
-    text = (done.stdout or "").strip()
+        text = oneshot.ask(prompt, role="layout", timeout=TIMEOUT).text.strip()
+    except Exception as exc:  # noqa: BLE001 — a failed review degrades, it must not crash the pass
+        return {"action": "none", "why": f"agent unavailable: {type(exc).__name__}"}
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         return {"action": "none", "why": f"unparseable reply: {text[:120]}"}
@@ -170,7 +167,7 @@ def propose(shell: dict[str, Any], violation, batch_dir: Path,
         out = json.loads(text[start:end + 1])
     except json.JSONDecodeError:
         return {"action": "none", "why": "invalid json"}
-    if not isinstance(out, dict) or done.returncode:
+    if not isinstance(out, dict):
         return None
     out["object_id"] = context["object_id"]
     out["wall"] = violation.other

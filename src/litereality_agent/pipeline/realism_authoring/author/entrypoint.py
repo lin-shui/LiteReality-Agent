@@ -52,7 +52,7 @@ def main() -> None:
     parser.add_argument(
         "--provider",
         default=None,
-        choices=["claude", "codex"],
+        choices=["claude", "codex", "dsh"],
         help="agent harness (default: $LR_AUTHOR_PROVIDER, else $LR_AGENT_PROVIDER, else claude)",
     )
     args = stage_args.bind(parser.parse_args(), need=("room", "surface_ref", "scan"))

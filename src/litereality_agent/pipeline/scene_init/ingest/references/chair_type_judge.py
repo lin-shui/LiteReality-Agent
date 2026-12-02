@@ -7,7 +7,8 @@ either over-splits (occlusion) or over-merges (distinct materials collapse). Tho
 exactly what a vision LLM reads reliably and an embedding cannot.
 
 So the type decision is delegated to an agent: it Reads one best-views montage per chair and returns
-a structured grouping keyed on those attributes. Runs through ``claude_agent_sdk`` on the logged-in
+a structured grouping keyed on those attributes. Runs on the configured agent harness (claude, or
+whatever `LR_CHAIR_JUDGE_PROVIDER`/`LR_AGENT_PROVIDER` selects) on the logged-in
 Claude subscription (no ``ANTHROPIC_API_KEY`` ⇒ not metered), same path as the procedural agent.
 Default model ``claude-opus-5`` (``$LR_CHAIR_JUDGE_MODEL``).
 
@@ -33,12 +34,27 @@ JUDGE_TIMEOUT = float(os.environ.get("LR_CHAIR_JUDGE_TIMEOUT", "600"))  # wall-c
 
 
 def available() -> bool:
-    """True if the agent SDK is importable (grouping can be delegated to Claude)."""
+    """True when the configured harness can run the judge at all.
+
+    This used to test `import claude_agent_sdk`, which made the whole judge Claude-only even after
+    the call moved onto the provider seam. What matters is that `resolve()` picks a harness whose
+    CLI exists — that is the harness's own check, not an import test.
+    """
+    from litereality_agent.agent import providers
+
+    try:
+        harness = providers.resolve("chair_judge")
+    except Exception:  # noqa: BLE001 — an unknown/unsupported provider name
+        return False
+    return harness.name != "claude" or _claude_cli_importable()
+
+
+def _claude_cli_importable() -> bool:
     try:
         import claude_agent_sdk  # noqa: F401
 
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -119,27 +135,33 @@ Every chair name must appear in exactly one type."""
 
 
 async def _run_agent(montage_dir: Path, names: list[str], model: str) -> tuple[dict, float]:
-    from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
+    """One judging pass on the configured harness (was `claude_agent_sdk` only)."""
+    from litereality_agent.agent import providers
+    from litereality_agent.agent.providers import base as provider_base
 
-    options = ClaudeAgentOptions(
-        cwd=str(montage_dir),
-        add_dirs=[str(montage_dir)],
-        system_prompt={"type": "preset", "preset": "claude_code"},
-        allowed_tools=["Read", "Glob"],
-        permission_mode="bypassPermissions",
-        max_turns=max(40, 3 * len(names)),
+    spec = providers.SessionSpec(
+        prompt=_build_prompt(montage_dir, names),
+        cwd=Path(montage_dir),
+        read_only=True,
+        file_tools=("Read", "Glob"),
+        max_turns=max(12, 3 * len(names)),
+        step_budget=max(14, 3 * len(names)),
+        timeout_seconds=600,
         model=model,
     )
+    harness = providers.resolve("chair_judge")
     result_text = ""
-    cost = 0.0
-    async for message in query(prompt=_build_prompt(montage_dir, names), options=options):
-        if isinstance(message, ResultMessage):
+    async for message in harness.run(spec):
+        if isinstance(message, provider_base.SessionResult):
+            if message.is_error:
+                raise RuntimeError(f"{harness.name} judge failed: {message.result}")
             result_text = message.result or ""
-            cost = message.total_cost_usd or 0.0
-    m = re.search(r"```json\s*(.+?)```", result_text, re.S) or re.search(r"(\{.*\})", result_text, re.S)
-    if not m:
+    found = re.search(r"```json\s*(.+?)```", result_text, re.S) or re.search(
+        r"(\{.*\})", result_text, re.S
+    )
+    if not found:
         raise RuntimeError(f"judge agent returned no JSON: {result_text[:300]}")
-    return json.loads(m.group(1)), cost
+    return json.loads(found.group(1)), 0.0
 
 
 def judge_types(

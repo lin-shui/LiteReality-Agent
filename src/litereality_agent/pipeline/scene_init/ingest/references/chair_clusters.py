@@ -531,7 +531,7 @@ def _group_chairs(
         except Exception as exc:  # noqa: BLE001 — never fail init on the judge; fall back
             print(f"  [chair-judge] failed ({exc}); falling back to embedding clustering", flush=True)
     elif USE_JUDGE:
-        print("  [chair-judge] claude_agent_sdk unavailable; using embedding clustering", flush=True)
+        print("  [chair-judge] no usable agent harness; using embedding clustering", flush=True)
 
     groups = [{"members": m, "signature": {}, "confidence": None, "notes": None}
               for m in agglomerate_clusters(names, pair_lookup)]

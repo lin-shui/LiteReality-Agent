@@ -3,7 +3,6 @@
 import importlib
 import importlib.util
 import json
-import subprocess
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,12 +73,21 @@ def test_agent_stream_is_saved_and_result_reaches_parser(tmp_path, monkeypatch):
         {"type": "result", "result": json.dumps(reply), "is_error": False},
     ])
 
-    def fake_run(command, **kwargs):
-        assert command[command.index("--output-format") + 1] == "stream-json"
-        assert "--verbose" in command
-        return subprocess.CompletedProcess(command, 0, stream, "")
+    from litereality_agent.agent import oneshot as oneshot_module
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    seen = {}
+
+    def fake_ask(prompt, **options):
+        # The session now runs through the agent-provider seam; the audit records whatever the
+        # seam streams, so this stub replaces the old `subprocess.run` interception.
+        seen["options"] = options
+        for line in stream.splitlines():
+            options["sink"](json.loads(line))
+        return oneshot_module.Answer(
+            text=json.dumps(reply), harness="stub", events=[json.loads(line) for line in stream.splitlines()]
+        )
+
+    monkeypatch.setattr(oneshot_module, "ask", fake_ask)
     violation = next(v for v in check(room()) if v.object == "Storage0" and v.severity == "error")
     audit = batch.Audit(tmp_path)
     with ExitStack() as stack:
@@ -87,7 +95,8 @@ def test_agent_stream_is_saved_and_result_reaches_parser(tmp_path, monkeypatch):
         result = agent.propose(room(), violation, tmp_path)
     assert result["why"] == reply["why"]
     assert result["object_id"] == "Storage0"
-    assert (tmp_path / "agent_001.events.jsonl").read_text() == stream
+    # The seam writes one JSON object per line (with a trailing newline), like the CLI stream did.
+    assert (tmp_path / "agent_001.events.jsonl").read_text() == stream + "\n"
     assert "Storage0" in (tmp_path / "agent_001.prompt.txt").read_text()
     assert audit.calls == 1
 

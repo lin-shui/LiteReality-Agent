@@ -45,11 +45,16 @@ def resolve_python(explicit: str | None) -> str:
 
 
 def resolve_procedural_python(explicit: str | None) -> str:
-    """Interpreter for the articulated agent (needs ``claude_agent_sdk``)."""
+    """Interpreter for the articulated agent.
+
+    It used to need ``claude_agent_sdk`` because the builder talked to Claude in-process. The
+    builder now goes through the agent-provider seam, so a `dsh` or `codex` session only needs
+    this repo's own package — the caller's environment is enough unless a role is pinned to claude.
+    """
     for cand in (explicit, os.environ.get("LITEREALITY_PROCEDURAL_PYTHON")):
         if cand and Path(cand).exists():
             return str(cand)
-    return sys.executable  # caller's env; must have claude_agent_sdk
+    return sys.executable  # caller's env; must import this package (claude only if that role)
 
 
 def _blender_env(blender_path: str | None) -> dict:

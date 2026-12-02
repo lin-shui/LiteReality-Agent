@@ -32,7 +32,7 @@ def resolve_provider(model: str | None = None) -> str:
     sending a Gemini model id to OpenAI and failing on an unhelpful 404.
     """
     explicit = (os.environ.get("LR_IMAGE_PROVIDER") or "").strip().lower()
-    if explicit in ("openai", "gemini"):
+    if explicit in ("openai", "gemini", "comfy"):
         return explicit
     name = (model or os.environ.get("LR_OPENAI_IMAGE_MODEL") or "").lower()
     return "gemini" if name.startswith("gemini") else "openai"
@@ -233,8 +233,20 @@ def generate_reference(
     retries: int = 3,
     force: bool = False,
     response_dir: Path | None = None,
+    image_source: Path | None = None,
+    subject_hint: str | None = None,
 ) -> dict | None:
-    """Generate an isolated object reference and write it to ``out_path``."""
+    """Generate an isolated object reference and write it to ``out_path``.
+
+    ``image_source`` is the single best view of the object, when the caller has one. The local
+    ComfyUI/Qwen-Image-Edit path uses it in preference to the evidence sheet: a sheet is a collage,
+    and an edit model told to "keep only this object" will happily repaint the collage instead of
+    isolating one panel.
+
+    ``subject_hint`` names what must survive the edit (``"table (Table0)"``). A local edit model
+    follows a short imperative far better than the analytical multi-paragraph prompt written for
+    hosted models, which it treats as description and draws anyway.
+    """
     sheet_path = Path(sheet_path)
     out_path = Path(out_path)
     call_t0 = time.time()
@@ -243,7 +255,12 @@ def generate_reference(
         telemetry.on_image_generation(prompt, sheet_path, out_path, "skipped_exists", model=provider)
         return None
 
-    if provider == "gemini":
+    if provider == "comfy":
+        # No API key: the image comes from a GPU the caller already reaches. Black background is
+        # requested in the prompt (the same `bg` clause below), never an alpha channel.
+        img_model = os.environ.get("LR_COMFY_WORKFLOW") or "qwen-image-edit-2511"
+        use_transparent = False
+    elif provider == "gemini":
         key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not key:
             raise RuntimeError("Gemini image generation needs $GEMINI_API_KEY.")
@@ -277,11 +294,30 @@ def generate_reference(
         else " Place it on a SOLID PURE BLACK (#000000) background."
     )
     full_prompt = prompt + clean + bg
+    if provider == "comfy":
+        subject = (subject_hint or "object").strip()
+        # Measured: the hosted-model prompt leaves Qwen-Image-Edit with the neighbours still in
+        # frame (it reads as context). An imperative that names one thing to keep and one background
+        # to produce is what actually removes them.
+        full_prompt = (
+            f"Keep only the {subject}. Remove everything else: other furniture, chairs, the floor, "
+            f"walls, carpet, people, clothes, hangers, loose items, text. Show the {subject} alone, "
+            "centered and fully visible, "
+            "on a solid pure black background (#000000). Do not change its shape, proportions, "
+            "materials or colours."
+        )
 
     last_err = None
     for attempt in range(retries):
         try:
-            if provider == "gemini":
+            if provider == "comfy":
+                from . import comfy_backend
+
+                png, usage = comfy_backend.generate(
+                    image_source or sheet_path, full_prompt, timeout=max(timeout, 900)
+                )
+                cost, extra = 0.0, {"backend": "comfy"}
+            elif provider == "gemini":
                 png, usage, cost, extra = _call_gemini(
                     sheet_path, full_prompt, img_model, key, timeout)
             else:

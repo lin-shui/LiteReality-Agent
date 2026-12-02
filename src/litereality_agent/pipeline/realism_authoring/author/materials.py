@@ -252,7 +252,7 @@ def main():
     ap.add_argument("--max-turns", type=int, default=int(os.environ.get("MATERIALS_TURNS", "80")))
     ap.add_argument("--targets", type=int, default=int(os.environ.get("MATERIALS_TARGETS", "8")),
                     help="how many of the most visible surfaces to aim for (default 8)")
-    ap.add_argument("--provider", default=None, choices=["claude", "codex"],
+    ap.add_argument("--provider", default=None, choices=["claude", "codex", "dsh"],
                     help="agent harness (default: $LR_MATERIALS_PROVIDER, else $LR_AGENT_PROVIDER)")
     a = stage_args.bind(ap.parse_args(), need=("room", "surface_ref", "scan", "refroot"))
     return asyncio.run(run(Path(a.room), Path(a.surface_ref), Path(a.scan), Path(a.refroot),
