@@ -370,6 +370,10 @@ def generate_for_scan(
                     model=model,
                     force=force_image_generation,
                     response_dir=out_dir / "_responses",
+                    # A local edit model (ComfyUI/Qwen) is far better with the single best view
+                    # than with the evidence collage; hosted providers keep using the sheet.
+                    image_source=Path(scored[0]["image"]),
+                    subject_hint=f"{category} ({name})",
                 )
                 image_model.normalize_reference(raw, normalized)
                 status = "ok"

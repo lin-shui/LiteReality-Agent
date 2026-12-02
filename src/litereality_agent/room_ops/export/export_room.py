@@ -57,11 +57,42 @@ SRC = os.path.join(HERE, "__NAME__.glb")               # the source mesh (materi
 OUT = _argv[1] if len(_argv) > 1 else os.path.join(HERE, "__NAME___built.glb")
 
 
+BASE_COLOR = (0.62, 0.58, 0.52, 1.0)   # neutral warm grey; the materials pass overrides it
+
+
+def strip_baked_texture(mat):
+    """Drop the neural texture an image-to-3D model baked onto this mesh.
+
+    That texture is generated at ~1k and reprojected onto a decimated mesh, so on flats it reads as
+    blotches and speckles rather than material — visibly wrong next to a photograph. The geometry
+    and its UVs are what the model is actually good at, so the texture goes and a plain PBR base
+    colour is left in its place; real materials arrive from the authoring pass (fetch_material),
+    exactly like every procedural object in the room.
+    """
+    if not mat.use_nodes:
+        return
+    tree = mat.node_tree
+    for node in list(tree.nodes):
+        if node.type in {"TEX_IMAGE", "TEX_ENVIRONMENT"}:
+            tree.nodes.remove(node)
+    for node in tree.nodes:
+        if node.type == "BSDF_PRINCIPLED":
+            for socket in ("Base Color", "Metallic", "Roughness", "Normal"):
+                if socket in node.inputs:
+                    for link in list(node.inputs[socket].links):
+                        tree.links.remove(link)
+            node.inputs["Base Color"].default_value = BASE_COLOR
+            if "Roughness" in node.inputs:
+                node.inputs["Roughness"].default_value = 0.65
+            if "Metallic" in node.inputs:
+                node.inputs["Metallic"].default_value = 0.0
+
+
 def build(out_glb=OUT):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=SRC)
-    # Placeholder for the uniform format: materials-as-code and the orientation fix (canonical
-    # alignment) belong here.
+    for mat in bpy.data.materials:
+        strip_baked_texture(mat)
     bpy.ops.object.select_all(action="SELECT")
     os.makedirs(os.path.dirname(out_glb) or ".", exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=out_glb, export_format="GLB",
@@ -385,7 +416,9 @@ def export(scan: str, out_root: Path | None = None) -> Path | None:
         name = a["object"]
         cat = a["category"]
         if a["source"] == "procedural":
-            src = config.reconstruct_dir(scan) / name
+            # A split instance (Chair1 out of ChairCluster1) has its own name but the recipe lives
+            # under the cluster's directory; `source_object` names that directory.
+            src = config.reconstruct_dir(scan) / (a.get("source_object") or name)
             d = proc_root / name
             d.mkdir(parents=True, exist_ok=True)
             for f in ("object.py", "object.md"):

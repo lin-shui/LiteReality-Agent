@@ -374,6 +374,8 @@ def generate_for_scan(
                             model=model,
                             force=force_image_generation,
                             response_dir=out_dir / "_responses",
+                            image_source=crop_paths[0],
+                            subject_hint=f"{opening['type'].lower()} leaf with its frame and handle",
                         )
                         image_model.normalize_reference(raw, normalized)
                         status = "ok"

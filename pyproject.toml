@@ -117,6 +117,10 @@ markers = [
 line-length = 100
 target-version = "py310"
 extend-exclude = ["data", "run", "run-*", "output_objinit_test", "scans_uploaded", "weights",
+                   # the articulated agent writes throwaway Blender build scripts into its own
+                   # working trees (work/, work_*, _work/, .work/, table_build/, deliverables/ …);
+                   # they are generated assets, not repo source.
+                   "**/articulated-glb-agent",
                    "src/litereality_agent/pipeline/scene_init/ingest/preprocessing/vendor",
                    "third_party", "legacy"]
 

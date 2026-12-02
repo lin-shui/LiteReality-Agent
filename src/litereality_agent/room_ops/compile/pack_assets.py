@@ -133,6 +133,14 @@ def from_scan(scan: str, glb_out: Path) -> list[dict]:
                     "procedural",
                 ),
             )
+        elif name.startswith("ChairCluster") and members.get(name):
+            # Same one-object-per-instance rule as the TRELLIS branch below: one procedural
+            # chair recipe, fitted into each chair's own scanned box. `source_object` keeps the
+            # recipe's directory name (ChairCluster1) so the room export can find `object.py`.
+            for target in members[name]:
+                split = entry(f"{target}.glb", [target], "chair", "static", "procedural")
+                split["source_object"] = name
+                take(glb, target, split)
         else:
             take(glb, name, entry(f"{name}.glb", [name], category_of(name), "static", "procedural"))
 
@@ -142,11 +150,21 @@ def from_scan(scan: str, glb_out: Path) -> list[dict]:
         if name in packed:
             continue
         if name.startswith("ChairCluster"):
-            take(
-                glb,
-                name,
-                entry(f"{name}.glb", members.get(name, [name]), "chair", "static", "TRELLIS"),
-            )
+            # ONE ENTRY PER SCANNED CHAIR, all sharing this cluster's mesh.
+            #
+            # A cluster used to be a single asset carrying `represents_prims`, so the assembler
+            # imported one GLB once and fitted it into every member box — with three independent
+            # axis scales from `_place_in_box`. Four identical chairs came out at four different
+            # (and wrong) sizes, and a reviewer reading the render sees the same chair copy-pasted.
+            # Splitting keeps the mesh (one TRELLIS result per chair *type*) but gives each instance
+            # its own object, pose and fit.
+            targets = members.get(name) or [name]
+            for target in targets:
+                take(
+                    glb,
+                    target,
+                    entry(f"{target}.glb", [target], "chair", "static", "TRELLIS"),
+                )
         elif is_opening(name):
             take(
                 glb,

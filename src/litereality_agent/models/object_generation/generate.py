@@ -25,6 +25,7 @@ import asyncio
 import json
 import os
 import pickle
+import shutil
 import subprocess
 import sys
 import time
@@ -360,6 +361,48 @@ def verify_reasons(job: Job) -> list[str]:
     return missing
 
 
+
+def recover_deliverable(job: Job) -> list[str]:
+    """Pull deliverables out of the agent's scratch tree when it built but never delivered.
+
+    Seen twice in practice (a window and two tables): the session writes `<name>.glb`,
+    `object.py` and `previews/` under its own working directory, then ends without copying them
+    into `<out>/<name>/`. `verify` then reports "no glb" and a perfectly good asset is thrown
+    away and rebuilt — minutes of agent time, and a QC failure that looks like a model failure.
+
+    Returns the relative paths it recovered (empty when there was nothing to recover).
+    """
+    target = job.glb.parent
+    if job.glb.is_file():
+        return []
+    candidates: list[Path] = []
+    for root in (AGENT_PKG,):
+        if not root.is_dir():
+            continue
+        for path in root.rglob(f"{job.name}.glb"):
+            if "__pycache__" in path.parts:
+                continue
+            candidates.append(path)
+    if not candidates:
+        return []
+    source = max(candidates, key=lambda item: item.stat().st_mtime)
+    target.mkdir(parents=True, exist_ok=True)
+    recovered = []
+    shutil.copy2(source, job.glb)
+    recovered.append(str(job.glb.relative_to(job.glb.parents[2])))
+    for name in ("object.py", "object.md"):
+        sibling = source.parent / name
+        if sibling.is_file():
+            shutil.copy2(sibling, target / name)
+            recovered.append(name)
+    previews = source.parent / "previews"
+    if previews.is_dir():
+        shutil.copytree(previews, target / "previews", dirs_exist_ok=True)
+        recovered.append("previews/")
+    print(f"  [recover] {job.name}: pulled {source.parent.name}/ back into the output tree")
+    return recovered
+
+
 def verify(job: Job) -> bool:
     # No GLB size floor: a thin flat object (a TV panel, a sign) legitimately makes a
     # tiny GLB, and a size check false-fails it. Require the deliverables exist AND the
@@ -525,6 +568,9 @@ async def process(job: Job, sem: asyncio.Semaphore, args) -> None:
                 await run_one(job, args, feedback)
             except Exception as e:  # noqa: BLE001
                 job.error = f"{type(e).__name__}: {e}"
+            # A session that built the asset in its own scratch tree is still a built asset.
+            if not job.glb.is_file():
+                await asyncio.to_thread(recover_deliverable, job)
             # deliverables exist AND geometric QC probe passes (stashes job.probe)
             if await asyncio.to_thread(verify, job):
                 # Passed geometry; now the completeness gate (VLM: does it match the reference?).
@@ -684,7 +730,7 @@ def main() -> None:
     ap.add_argument("--model", default=None)
     ap.add_argument(
         "--provider",
-        choices=["claude", "codex"],
+        choices=["claude", "codex", "dsh"],
         default=None,
         help="agent backend for articulated generation (default $LR_PROCEDURAL_PROVIDER or claude)",
     )

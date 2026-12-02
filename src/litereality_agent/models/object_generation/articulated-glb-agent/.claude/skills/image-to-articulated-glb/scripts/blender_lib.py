@@ -16,6 +16,8 @@ Import from a build script run inside Blender:
 import math
 
 import bmesh
+import os
+
 import bpy
 import mathutils
 
@@ -67,6 +69,22 @@ def make_pbr_material(
     bsdf.location = (600, 0)
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     bsdf.inputs["Metallic"].default_value = metallic
+
+    # A recipe may outlive its textures: the deliverable's `textures/` can be missing when only
+    # the build code was handed over. A missing image used to abort the whole object build; fall
+    # back to a flat colour so the geometry still comes out and the material can be fixed later.
+    def _load(path):
+        return bpy.data.images.load(path) if path and os.path.isfile(path) else None
+
+    if _load(diff_path) is None:
+        print(f"[material] {name}: no diffuse at {diff_path}; using a flat colour")
+        bsdf.inputs["Base Color"].default_value = (
+            *(tint if tint is not None else (0.55, 0.55, 0.55)),
+            1.0,
+        )
+        if "Roughness" in bsdf.inputs:
+            bsdf.inputs["Roughness"].default_value = fallback_roughness
+        return mat
 
     tex_diff = nt.nodes.new("ShaderNodeTexImage")
     tex_diff.location = (-200, 300)
