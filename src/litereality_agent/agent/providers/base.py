@@ -149,7 +149,7 @@ class AgentHarness(Protocol):
 
 # ── selection ──────────────────────────────────────────────────────────────────────────────
 
-PROVIDERS = ("claude", "codex")
+PROVIDERS = ("claude", "codex", "dsh")
 DEFAULT_PROVIDER = "claude"
 
 
@@ -181,6 +181,10 @@ def resolve(role: str = "", override: str | None = None) -> AgentHarness:
         from litereality_agent.agent.providers.codex import CodexHarness
 
         return CodexHarness()
+    if chosen == "dsh":
+        from litereality_agent.agent.providers.dsh import DshHarness
+
+        return DshHarness()
     from litereality_agent.agent.providers.claude import ClaudeHarness
 
     return ClaudeHarness()

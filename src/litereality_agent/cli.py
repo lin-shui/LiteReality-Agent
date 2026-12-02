@@ -183,7 +183,7 @@ def _add_author_options(parser: argparse.ArgumentParser) -> None:
              "gate; default profile, using the codex/gpt-6 harness)",
     )
     parser.add_argument("--author-turns", type=int, help="authoring hard turn backstop (default 140)")
-    parser.add_argument("--author-provider", choices=["claude", "codex"],
+    parser.add_argument("--author-provider", choices=["claude", "codex", "dsh"],
                         help="author and repair harness (default Codex/GPT-6)")
     parser.add_argument("--repair-rounds", type=int, choices=range(4), default=2,
                         help="bounded support-first repair rounds (default 2; 0 checks only)")

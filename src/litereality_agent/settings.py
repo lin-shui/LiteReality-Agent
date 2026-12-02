@@ -116,7 +116,7 @@ class LiteRealitySettings(BaseSettings):
         default=None, validation_alias="MODAL_TOKEN_SECRET"
     )
 
-    AGENT_PROVIDERS: ClassVar[tuple[str, ...]] = ("claude", "codex")
+    AGENT_PROVIDERS: ClassVar[tuple[str, ...]] = ("claude", "codex", "dsh")
     _PROVIDER_ROLES: ClassVar[tuple[str, ...]] = (
         "author_provider",
         "materials_provider",
