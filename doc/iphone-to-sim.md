@@ -688,3 +688,54 @@ uv run python -m litereality_agent.room_ops.rendering.room_render.render_vs_capt
 每张图都是 **render | 实拍** 同机位并排，外加一段交替播放的 mp4。这是判断"重建得对不对"的唯一
 客观依据——`render` 工具本身永远成对输出，就是为了逼你对照。
 
+## 14. Forma：给 Agent 用的建模内核（实测）
+
+[Forma](https://github.com/wrong-nebula/forma) 是纯 Rust 的 B-rep 建模引擎（1.7 MB 原生 / 0.8 MB WASM，
+MIT 声明为 GPL-3.0-or-later，需自行确认），用声明式 `Forma-Pipe` 写零件，导出 GLB/STEP/3MF/SVG。
+
+**它替换的是"家具怎么造"，不是"房间怎么装"。** 房间装配、EEVEE 对比渲染、贴图烘焙、MJCF 导出
+仍然必须是 Blender。
+
+### 14.1 接进管道的形状
+
+`build_from_room.run_object_py()` 现在先看 `Objects/Procedural/<Name>/recipe.forma`：
+
+```python
+if recipe.is_file() and (forma := find_forma()):
+    run_recipe_forma(...)      # forma eval --strict --scene --out <name>.glb
+else:
+    run object.py              # 原来的 Blender 路径
+```
+
+`LR_FORMA` 指原生二进制（~8 ms/件），否则退回 `npx -y forma-3d`（同引擎，Node 启动 ~2 s）。
+**契约不变**：产出 `<name>.glb`，`manifest.json`、`Room.glb`、CoACD、MJCF 全都不用改。
+
+### 14.2 实测对比（office_room 的桌子与椅子）
+
+| 指标 | Blender `object.py` | **Forma `recipe.forma`** |
+|---|---|---|
+| 桌子代码 | 27.8 KB / ~600 行 | **13 行** |
+| 桌子 GLB | 2,790 KB（含贴图） | **24 KB** |
+| 桌子三角面 | 1,700 | **268** |
+| 桌子构建 | 0.49 s | 8 ms（引擎）/ 2.64 s（含 npx） |
+| 椅壳形态 | 圆角软包 + 布料贴图 | loft 收腰 + subsurf，形状接近，**无贴图** |
+| 房间 `Room.glb` | 7.8 MB | **5.0 MB** |
+| MuJoCo | 正常 | **正常**（CoACD 把桌子分成 3 个凸壳） |
+
+### 14.3 四个必须知道的坑
+
+1. **`--scene` 会导出所有具名部件**——辅助体必须加 `_` 前缀（`_seat`、`_back`），否则同一份几何在
+   场景里出现两次（渲染出"裙边"、z-fighting）。
+2. **`color=` 是线性 RGB**（glTF 约定）——深炭灰要写 `0.021`；写 `0.13` 渲出来是中灰
+   （`sRGB(0.13)≈0.40`）。
+3. **`bevel(segs≥2)` 只支持 prism/rim 边**，其他会静默降级成一段倒角 → 圆角靠 `subsurf`。
+4. **相切管件的并集必然非流形**（`WT=false`）→ 框体保留为独立部件，不要 `add()` 焊接。
+
+### 14.4 分工结论
+
+| 部件 | 用谁 |
+|---|---|
+| 桌板、柜体、门扇、窗框、管框 | **Forma**（CAD 形状，十几行、毫秒级、水密） |
+| 软包靠背/座垫（曲面 + 布料贴图） | **Blender**（subsurf + `textures.json` 贴图管线） |
+| 场景装配 / 相机 / 对比渲染 / MJCF | **Blender**（Forma 不提供） |
+

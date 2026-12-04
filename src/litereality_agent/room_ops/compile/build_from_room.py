@@ -43,6 +43,48 @@ def find_blender() -> str:
 
     return _canonical()
 
+
+def find_forma() -> list[str] | None:
+    """The Forma command, when this machine has one.
+
+    `LR_FORMA` wins (point it at the native binary — 1.7 MB, ~8 ms per part), otherwise the
+    npm/WASM package is used through npx (same engine, ~2 s of Node start-up per object).
+    """
+    import os
+
+    explicit = os.environ.get("LR_FORMA")
+    if explicit:
+        return [explicit] if Path(explicit).exists() else explicit.split()
+    binary = shutil.which("forma") or shutil.which("forma-3d")
+    if binary:
+        return [binary]
+    if shutil.which("npx"):
+        return ["npx", "-y", "forma-3d"]
+    return None
+
+
+def run_recipe_forma(obj_dir: Path, out_glb: Path, forma: list[str]) -> bool:
+    """Build <obj_dir>/recipe.forma with Forma instead of running object.py.
+
+    Forma is a 1.7 MB polyhedral modeller aimed at agents: the recipe is a dozen declarative
+    lines instead of a few hundred of bpy, the build is milliseconds, and the output is a
+    watertight GLB. It cannot do scene assembly, image textures or photometric renders — those
+    stay in Blender — so this is a per-object alternative, not a replacement for the build.
+    """
+    recipe = obj_dir / "recipe.forma"
+    try:
+        r = subprocess.run([*forma, "eval", "--strict", "--scene", "--out", str(out_glb), str(recipe)],
+                           capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(console.row("warn", obj_dir.name, f"forma failed: {exc}", "cyan"))
+        return False
+    if r.returncode != 0 or not out_glb.is_file():
+        detail = (r.stdout + r.stderr).strip().splitlines()[-2:]
+        print(console.row("warn", obj_dir.name, "forma: " + " / ".join(detail)[:140], "cyan"))
+        return False
+    return out_glb.stat().st_size > 20
+
+
 def run_object_py(
     obj_dir: Path,
     name: str,
@@ -57,10 +99,24 @@ def run_object_py(
         print(console.row("reused", name, "cached  (--regenerate to rebuild)", "cyan"))
         return True
     script = obj_dir / "object.py"
-    if not script.exists():
-        print(console.row("error", name, "no object.py — nothing to build from", "cyan"))
-        return False
+    recipe = obj_dir / "recipe.forma"
     out_glb.parent.mkdir(parents=True, exist_ok=True)
+    if recipe.is_file():
+        forma = find_forma()
+        if forma:
+            import tempfile
+
+            staging = tempfile.TemporaryDirectory(prefix=f".{name}-forma-", dir=out_glb.parent)
+            candidate = Path(staging.name) / out_glb.name
+            t0 = time.time()
+            if run_recipe_forma(obj_dir, candidate, forma):
+                candidate.replace(out_glb)
+                print(console.row("ok", name, f"forma {time.time() - t0:.2f}s", "cyan"))
+                return True
+            print(console.row("warn", name, "recipe.forma failed — falling back to object.py", "cyan"))
+    if not script.exists():
+        print(console.row("error", name, "no object.py and no usable recipe.forma", "cyan"))
+        return False
     # Blender can exit zero after a Python error. Build away from the cache so an
     # old GLB cannot impersonate the result of a failed regeneration.
     import tempfile
