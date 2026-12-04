@@ -707,7 +707,9 @@ else:
     run object.py              # 原来的 Blender 路径
 ```
 
-`LR_FORMA` 指原生二进制（~8 ms/件），否则退回 `npx -y forma-3d`（同引擎，Node 启动 ~2 s）。
+`LR_FORMA` 指原生二进制（`cargo build --release`，2.26 MB，**实测 0.01 s/件**），否则退回
+`npx -y forma-3d`（同引擎，Node 启动 ~2.6 s）。两者**输出字节完全一致**（sha256 相同），
+所以"快"不带任何质量折衷。
 **契约不变**：产出 `<name>.glb`，`manifest.json`、`Room.glb`、CoACD、MJCF 全都不用改。
 
 ### 14.2 实测对比（office_room 的桌子与椅子）
@@ -717,7 +719,7 @@ else:
 | 桌子代码 | 27.8 KB / ~600 行 | **13 行** |
 | 桌子 GLB | 2,790 KB（含贴图） | **24 KB** |
 | 桌子三角面 | 1,700 | **268** |
-| 桌子构建 | 0.49 s | 8 ms（引擎）/ 2.64 s（含 npx） |
+| 桌子构建 | 0.49 s | **0.01 s（原生二进制）** / 2.64 s（含 npx） |
 | 椅壳形态 | 圆角软包 + 布料贴图 | loft 收腰 + subsurf，形状接近，**无贴图** |
 | 房间 `Room.glb` | 7.8 MB | **5.0 MB** |
 | MuJoCo | 正常 | **正常**（CoACD 把桌子分成 3 个凸壳） |
